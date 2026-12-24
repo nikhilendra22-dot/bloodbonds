@@ -1,0 +1,180 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Blood donor finder</title>
+<style>
+:root{--bg:#f3f6f8;--card:#fff;--ink:#182633;--mute:#5b6b79;--red:#b3122f;--line:#d5dee5;color-scheme:light}
+@media(prefers-color-scheme:dark){:root{--bg:#101a23;--card:#192631;--ink:#eaf0f4;--mute:#9cafbe;--red:#ff6b7f;--line:#2e404e;color-scheme:dark}}
+*{box-sizing:border-box}
+body{margin:0 auto;max-width:560px;padding:16px;background:var(--bg);color:var(--ink);font:16px/1.45 system-ui,sans-serif}
+h1{color:var(--red);margin:4px 0 12px}
+nav{display:flex;gap:6px;flex-wrap:wrap}
+input,select,button{font:inherit;width:100%;padding:10px;margin:4px 0;border:1px solid var(--line);border-radius:8px;background:var(--card);color:var(--ink)}
+button{cursor:pointer;font-weight:600}
+nav button{flex:1;width:auto}
+button.on,button.main{background:var(--red);border-color:var(--red);color:var(--card)}
+article{background:var(--card);border-left:5px solid var(--red);padding:12px;margin:10px 0;border-radius:6px}
+article b{font-size:1.4rem;color:var(--red);margin-right:8px}
+a{color:var(--red);font-weight:600}
+p.m{color:var(--mute)}
+label{display:block;margin:6px 0}
+label input[type=checkbox]{width:auto;margin-right:8px}
+[hidden]{display:none!important}
+</style>
+</head>
+<body>
+<h1>Blood donor finder</h1>
+<p id="msg" class="m" role="status"></p>
+
+<form id="auth" hidden>
+  <input name="email" type="email" placeholder="Email" required>
+  <input name="password" type="password" placeholder="Password (6+ characters)" minlength="6" required>
+  <button class="main" value="in">Sign in</button>
+  <button value="up">Create account</button>
+</form>
+
+<div id="app" hidden>
+  <nav>
+    <button data-tab="find" class="on">Find donors</button>
+    <button data-tab="needs">Who needs blood</button>
+    <button data-tab="me">I can donate</button>
+  </nav>
+
+  <section id="find">
+    <select id="fg" aria-label="Patient's blood group"></select>
+    <input id="fa" placeholder="Area or town">
+    <p class="m">Shows compatible groups for red cells. The hospital must still cross-match.</p>
+    <div id="donors"></div>
+  </section>
+
+  <section id="needs" hidden>
+    <form id="req">
+      <input name="patient" placeholder="Person who needs blood" required>
+      <select name="blood_group" required></select>
+      <input name="units" type="number" min="1" max="20" placeholder="Units needed" required>
+      <input name="hospital" placeholder="Hospital or place" required>
+      <input name="area" placeholder="Area or town" required>
+      <input name="phone" type="tel" placeholder="Contact phone" required>
+      <button class="main">Post request</button>
+    </form>
+    <div id="requests"></div>
+  </section>
+
+  <section id="me" hidden>
+    <form id="donor">
+      <input name="name" placeholder="Your name" required>
+      <select name="blood_group" required></select>
+      <input name="area" placeholder="Area or town" required>
+      <input name="phone" type="tel" placeholder="Phone" required>
+      <label><input name="available" type="checkbox" checked>Available to donate (signed-in users can see my details)</label>
+      <button class="main">Save my details</button>
+    </form>
+  </section>
+  <button id="out">Sign out</button>
+</div>
+
+<script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.45.4/dist/umd/supabase.js"></script>
+<script>
+// Paste your project values (Supabase > Project Settings > API)
+const URL_ = 'YOUR_SUPABASE_URL', KEY = 'YOUR_SUPABASE_ANON_KEY';
+const $ = s => document.querySelector(s);
+const say = t => $('#msg').textContent = t || '';
+const G = ['O-','O+','A-','A+','B-','B+','AB-','AB+'];
+const CAN = {'O-':['O-'],'O+':['O-','O+'],'A-':['O-','A-'],'A+':['O-','O+','A-','A+'],
+  'B-':['O-','B-'],'B+':['O-','O+','B-','B+'],'AB-':['O-','A-','B-','AB-'],'AB+':G};
+const esc = v => String(v).replace(/[&<>"']/g, c => '&#' + c.charCodeAt(0) + ';');
+const call = p => `<a href="tel:${esc(p)}">Call ${esc(p)}</a>`;
+
+document.querySelectorAll('select').forEach(s =>
+  s.innerHTML = `<option value="">${s.id ? 'Any blood group' : 'Blood group'}</option>` + G.map(g => `<option>${g}</option>`).join(''));
+
+if (URL_.startsWith('YOUR') || !window.supabase) {
+  say('Setup needed: add your Supabase URL and key in this file, and check your internet connection.');
+} else {
+  const db = supabase.createClient(URL_, KEY);
+  let user;
+
+  async function donors() {
+    let q = db.from('donors').select().eq('available', true).limit(100);
+    if ($('#fg').value) q = q.in('blood_group', CAN[$('#fg').value]);
+    const area = $('#fa').value.trim();
+    if (area) q = q.ilike('area', `%${area}%`);
+    const {data, error} = await q;
+    if (error) return say(error.message);
+    $('#donors').innerHTML = data.map(d => `<article><b>${esc(d.blood_group)}</b>${esc(d.name)}<br>${esc(d.area)}<br>${call(d.phone)}</article>`).join('') || '<p>No donors found. Try a nearby area.</p>';
+  }
+
+  async function requests() {
+    const {data, error} = await db.from('requests').select().order('created_at', {ascending:false}).limit(50);
+    if (error) return say(error.message);
+    $('#requests').innerHTML = data.map(r => `<article><b>${esc(r.blood_group)}</b>${esc(r.patient)}, ${esc(r.units)} unit(s)<br>${esc(r.hospital)}, ${esc(r.area)}<br>${call(r.phone)} · <a target="_blank" rel="noopener" href="https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(r.hospital + ' ' + r.area)}">Map</a>${r.user_id === user.id ? `<button data-done="${esc(r.id)}">Remove request</button>` : ''}</article>`).join('') || '<p>No open requests.</p>';
+  }
+
+  async function show(session) {
+    user = session?.user;
+    $('#auth').hidden = !!user;
+    $('#app').hidden = !user;
+    if (!user) return;
+    const {data} = await db.from('donors').select().eq('user_id', user.id).maybeSingle();
+    const f = $('#donor').elements;
+    if (data) {
+      ['name','blood_group','area','phone'].forEach(k => f[k].value = data[k]);
+      f.available.checked = data.available;
+    }
+    donors(); requests();
+  }
+
+  db.auth.onAuthStateChange((e, s) => setTimeout(() => show(s)));
+
+  $('#auth').onsubmit = async e => {
+    e.preventDefault();
+    const c = Object.fromEntries(new FormData(e.target));
+    const up = e.submitter?.value === 'up';
+    const {data, error} = up ? await db.auth.signUp(c) : await db.auth.signInWithPassword(c);
+    say(error ? error.message : up && !data.session ? 'Check your email to confirm your account.' : '');
+  };
+
+  $('#donor').onsubmit = async e => {
+    e.preventDefault();
+    const row = Object.fromEntries(new FormData(e.target));
+    row.available = e.target.elements.available.checked;
+    row.user_id = user.id;
+    const {error} = await db.from('donors').upsert(row);
+    say(error ? error.message : 'Details saved.');
+    donors();
+  };
+
+  $('#req').onsubmit = async e => {
+    e.preventDefault();
+    const {error} = await db.from('requests').insert(Object.fromEntries(new FormData(e.target)));
+    say(error ? error.message : 'Request posted.');
+    if (!error) e.target.reset();
+    requests();
+  };
+
+  $('#requests').onclick = async e => {
+    const id = e.target.dataset.done;
+    if (!id) return;
+    const {error} = await db.from('requests').delete().eq('id', id);
+    if (error) say(error.message);
+    requests();
+  };
+
+  $('#fg').onchange = donors;
+  $('#fa').oninput = donors;
+  document.querySelector('nav').onclick = e => {
+    const t = e.target.dataset.tab;
+    if (!t) return;
+    document.querySelectorAll('nav button').forEach(b => b.classList.toggle('on', b === e.target));
+    ['find','needs','me'].forEach(id => $('#' + id).hidden = id !== t);
+    say();
+    if (t === 'find') donors();
+    if (t === 'needs') requests();
+  };
+  $('#out').onclick = () => db.auth.signOut();
+}
+</script>
+</body>
+</html>
